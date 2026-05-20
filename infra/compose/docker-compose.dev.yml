@@ -1,0 +1,37 @@
+version: '3.8'
+
+services:
+  backend:
+    build:
+      context: ../../
+      dockerfile: infra/docker/backend.Dockerfile
+    volumes:
+      - ../../backend:/app
+    environment:
+      - DATABASE_URL=postgresql://postgres.qngkwzyldyyurxaspunu:vf573B3CHBcMJH1h@aws-1-us-west-2.pooler.supabase.com:6543/postgres
+    env_file:
+      - ../../.env
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8000/health" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  whatsapp:
+    build:
+      context: ../../
+      dockerfile: infra/docker/whatsapp.Dockerfile
+    volumes:
+      - ../../whatsapp:/app
+      - /app/node_modules
+      - ../../whatsapp/.wwebjs_auth:/app/.wwebjs_auth
+    ports:
+      - "3001:3001"
+    depends_on:
+      - backend
+
+networks:
+  default:
+    name: minha_aprovacao_network_dev

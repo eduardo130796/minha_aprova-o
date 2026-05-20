@@ -1,0 +1,44 @@
+version: '3.8'
+
+services:
+  backend:
+    build:
+      context: ../../
+      dockerfile: infra/docker/backend.Dockerfile
+    environment:
+      - DATABASE_URL=postgresql://postgres.qngkwzyldyyurxaspunu:vf573B3CHBcMJH1h@aws-1-us-west-2.pooler.supabase.com:6543/postgres
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: always
+
+  frontend:
+    build:
+      context: ../../
+      dockerfile: infra/docker/frontend.Dockerfile
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    restart: always
+
+  whatsapp:
+    build:
+      context: ../../
+      dockerfile: infra/docker/whatsapp.Dockerfile
+    volumes:
+      - ../../whatsapp/.wwebjs_auth:/app/.wwebjs_auth
+    ports:
+      - "3001:3001"
+    depends_on:
+      - backend
+    restart: always
+
+networks:
+  default:
+    name: minha_aprovacao_network_prod

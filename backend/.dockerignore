@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Env
+.env
+.venv
+env/
+venv/
+
+# Database
+*.db
+*.sqlite3
+
+# Docker
+Dockerfile
+docker-compose*
+
+# OS
+.DS_Store
+Thumbs.db
