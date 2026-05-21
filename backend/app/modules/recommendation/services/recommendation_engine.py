@@ -1186,12 +1186,38 @@ class RecommendationEngine:
 
             else:
 
-                if (
-                    progress
-                    and
-                    (progress.total_questions or 0) == 0
-                ):
-                    continue
+                if not progress:
+
+                    progress = TopicProgress(
+
+                        user_id=task.user_id,
+
+                        topic_id=topic.id,
+
+                        backlog_score=15,
+
+                        mastery_score=0,
+
+                        retention_score=0,
+
+                        total_questions=0,
+
+                        total_correct=0
+
+                    )
+
+                    db.add(progress)
+
+                else:
+
+                    current_backlog = (
+                        progress.backlog_score or 0
+                    )
+
+                    progress.backlog_score = min(
+                        current_backlog + 10,
+                        100
+                    )
 
                 skipped_count += 1
 

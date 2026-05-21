@@ -158,6 +158,10 @@ class RecommendationGenerator:
 
             status = progress.status
 
+            backlog_bonus = (
+                (progress.backlog_score or 0) * 0.05
+            )
+
             strategic_new_score = (
 
                 (
@@ -184,7 +188,9 @@ class RecommendationGenerator:
                         "roi_score",
                         1
                     ) or 1
-                ) * 0.1
+                ) * 0.1 +
+
+                backlog_bonus
 
             )
 
@@ -391,19 +397,39 @@ class RecommendationGenerator:
 
         )
 
-        focus_limit = max(
+        if coverage_metrics["coverage_rate"] < 15:
 
-            4,
+            focus_limit = 2
 
-            int(
-                exam_metrics["required_daily_topics"] * 2
+        elif coverage_metrics["coverage_rate"] < 30:
+
+            focus_limit = 3
+
+        else:
+
+            focus_limit = max(
+
+                4,
+
+                int(
+                    exam_metrics[
+                        "required_daily_topics"
+                    ] * 2
+                )
+
             )
-
-        )
 
         focus = learning_topics[:focus_limit]
 
-        if len(focus) < 10:
+        minimum_focus = 4
+
+        if coverage_metrics["coverage_rate"] < 20:
+            minimum_focus = 2
+
+        elif coverage_metrics["coverage_rate"] < 40:
+            minimum_focus = 3
+
+        if len(focus) < minimum_focus:
 
             remaining_slots = (
                 10 - len(focus)
