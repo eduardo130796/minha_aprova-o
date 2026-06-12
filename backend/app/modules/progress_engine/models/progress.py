@@ -5,9 +5,10 @@ from sqlalchemy import (
     ForeignKey,
     DateTime,
     func,
-    String
+    String,
+    Enum
 )
-from enum import Enum
+import enum
 
 from sqlalchemy.orm import relationship
 
@@ -41,7 +42,7 @@ class TopicProgress(Base):
 
     retention_score = Column(
         Float,
-        default=100.0
+        default=70.0
     )
 
     mastery_score = Column(
@@ -99,7 +100,7 @@ class TopicProgress(Base):
 
     status = Column(
         String(30),
-        default="não iniciado"
+        default="NEW"
     )
 
     # =========================
@@ -127,8 +128,32 @@ class TopicProgress(Base):
         "Topic",
         back_populates="progress"
     )
+    review_count = Column(
+        Integer,
+        nullable=False,
+        default=0,
+    )
+    retention_stage = Column(
+        Integer,
+        nullable=False,
+        default=0,
+    )
 
+class ReviewStatus(str, enum.Enum):
 
+    PENDING = "pending"
+
+    COMPLETED = "completed"
+
+    EXPIRED = "expired"
+
+class ReviewType(str, enum.Enum):
+
+    SHORT = "short"
+
+    MEDIUM = "medium"
+
+    LONG = "long"
 class Review(Base):
 
     __tablename__ = "reviews"
@@ -150,11 +175,38 @@ class Review(Base):
     )
 
     status = Column(
-        Integer,
-        default=0
+
+        Enum(
+
+            ReviewStatus,
+
+            name="review_status",
+
+            values_callable=lambda obj: [
+                e.value for e in obj
+            ]
+        ),
+
+        nullable=False,
+
+        default=ReviewStatus.PENDING
     )
 
-    review_type = Column(Integer)
+    review_type = Column(
+
+        Enum(
+
+            ReviewType,
+
+            name="review_type",
+
+            values_callable=lambda obj: [
+                e.value for e in obj
+            ]
+        ),
+
+        nullable=False
+    )
 
     created_at = Column(
         DateTime(timezone=True),
@@ -166,18 +218,3 @@ class Review(Base):
         back_populates="reviews"
     )
 
-class ReviewStatus(str, Enum):
-
-    PENDING = "pending"
-
-    COMPLETED = "completed"
-
-    EXPIRED = "expired"
-
-class ReviewType(str, Enum):
-
-    SHORT = "short"
-
-    MEDIUM = "medium"
-
-    LONG = "long"

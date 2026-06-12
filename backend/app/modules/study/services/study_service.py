@@ -13,6 +13,7 @@ from app.modules.progress_engine.services.progress_service import (
 )
 
 
+
 class StudyService:
 
     @staticmethod
@@ -43,5 +44,7 @@ class StudyService:
                 new_session
             )
         )
+
+
 
         return progress

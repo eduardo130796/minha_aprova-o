@@ -1,14 +1,17 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
-from app.modules.recommendation.routes.recommendation_routes import (
-    router as recommendation_router
-)
 from app.database.session import SessionLocal
 
 from app.database.init_db import init_db
 from app.modules.review.controllers.review_controller import (
     router as review_router
+)
+from app.modules.exams.routes.exam_routes import (
+    router as exam_router
+)
+from app.modules.planner.routes.planner_routes import (
+    router as planner_router
 )
 from app.core.exceptions import BaseAppException, app_exception_handler, http_exception_handler
 from fastapi import HTTPException
@@ -24,14 +27,18 @@ app.add_exception_handler(BaseAppException, app_exception_handler)
 app.add_exception_handler(HTTPException, http_exception_handler)
 
 from app.modules.study.controllers.study_controller import router as study_router
-from app.modules.dashboard.controllers.dashboard_controller import router as dashboard_router
 from app.modules.curriculum.controllers.curriculum_controller import router as curriculum_router
 
 app.include_router(study_router, prefix="/api/v1")
-app.include_router(dashboard_router, prefix="/api/v1")
 app.include_router(curriculum_router, prefix="/api/v1")
 app.include_router(review_router, prefix="/api/v1")
-app.include_router(recommendation_router, prefix="/api/v1/recommendations")
+app.include_router(planner_router,prefix="/api/v1",)
+
+app.include_router(
+    exam_router,
+    prefix="/api/v1/exams",
+    tags=["Exams"],
+)
 
 app.add_middleware(
     CORSMiddleware,

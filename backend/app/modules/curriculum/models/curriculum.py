@@ -1,83 +1,83 @@
-from sqlalchemy import Column, Integer, String, ForeignKey, Float
+from sqlalchemy import (
+    Column,
+    Integer,
+    String,
+    ForeignKey,
+)
+
 from sqlalchemy.orm import relationship
 
 from app.database.session import Base
 
 
 class Subject(Base):
+
     __tablename__ = "subjects"
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(
+        Integer,
+        primary_key=True,
+        index=True,
+    )
 
-    name = Column(String, unique=True, index=True)
-
-    weight = Column(Float, default=1.0)
+    name = Column(
+        String,
+        unique=True,
+        nullable=False,
+        index=True,
+    )
 
     topics = relationship(
         "Topic",
         back_populates="subject",
-        cascade="all, delete-orphan"
+        cascade="all, delete-orphan",
     )
 
 
 class Topic(Base):
+
     __tablename__ = "topics"
 
     id = Column(
         Integer,
         primary_key=True,
-        index=True
-    )
-
-    name = Column(
-        String,
-        index=True
-    )
-
-    weight = Column(
-        Float,
-        default=1.0
-    )
-
-    frequency_weight = Column(
-        Float,
-        default=1.0
-    )
-
-    roi_score = Column(
-        Float,
-        default=1.0
-    )
-
-    difficulty_score = Column(
-        Float,
-        default=1.0
+        index=True,
     )
 
     subject_id = Column(
         Integer,
-        ForeignKey("subjects.id")
+        ForeignKey(
+            "subjects.id",
+            ondelete="CASCADE",
+        ),
+        nullable=False,
+        index=True,
+    )
+
+    name = Column(
+        String,
+        nullable=False,
+        index=True,
     )
 
     subject = relationship(
         "Subject",
-        back_populates="topics"
+        back_populates="topics",
     )
 
     study_sessions = relationship(
         "StudySession",
         back_populates="topic",
-        cascade="all, delete-orphan"
     )
 
     reviews = relationship(
         "Review",
         back_populates="topic",
-        cascade="all, delete-orphan"
+        cascade="all, delete-orphan",
     )
 
     progress = relationship(
         "TopicProgress",
         back_populates="topic",
-        uselist=False
+        uselist=False,
     )

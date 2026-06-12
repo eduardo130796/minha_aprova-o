@@ -1,230 +1,464 @@
-from datetime import datetime, timezone
+from datetime import (
+    datetime,
+    timezone,
+)
 
-from sqlalchemy.orm import Session
+from typing import (
+    Dict,
+    List,
+    Optional,
+)
+
+from sqlalchemy.orm import (
+    Session,
+)
+from app.modules.recommendation.services.planning_strategy import (
+    PlanningStrategy
+)
 
 from app.modules.progress_engine.models.progress import (
-    TopicProgress
+    TopicProgress,
 )
 
 from app.modules.curriculum.models.curriculum import (
-    Topic
-)
-from datetime import date
-from app.modules.recommendation.models.recommendation_snapshot import (
-    RecommendationSnapshot
+    Topic,
 )
 
+from app.modules.exams.models.exam_profile import (
+    ExamProfile,
+    ExamRole,
+    ExamGroup,
+    ExamSubject,
+    ExamTopic,
+)
 
 from app.modules.study.models.study_session import (
-    StudySession
+    StudySession,
+)
+from collections import defaultdict
+from app.modules.recommendation.models.daily_task import (
+    DailyTask,
+)
+
+from app.modules.recommendation.models.recommendation_snapshot import (
+    RecommendationSnapshot,
+)
+from app.modules.progress_engine.services.engine_logic import (
+    EngineLogic
 )
 
 
-class RecommendationEngine:
+class RecommendationEngineV2:
 
+    # =========================================================
+    # DATETIME HELPERS
+    # =========================================================
 
     @staticmethod
-    def calculate_exam_metrics(progresses):
+    def utc_now():
 
-        total_topics = len(progresses)
-
-        completed_topics = len([
-            p for p in progresses
-            if (
-                (p.mastery_score or 0) >= 75 and
-                p.total_questions >= 20
-            )
-        ])
-
-        remaining_topics = (
-            total_topics - completed_topics
+        return datetime.now(
+            timezone.utc
         )
+
+    @staticmethod
+    def utc_today():
+
+        return (
+            RecommendationEngineV2
+            .utc_now()
+            .date()
+        )
+
+    # =========================================================
+    # ACTIVE EXAM
+    # =========================================================
+
+    @staticmethod
+    def get_active_exam(
+        db: Session,
+    ) -> Optional[ExamProfile]:
+
+        return (
+
+            db.query(
+                ExamProfile
+            )
+
+            .order_by(
+                ExamProfile.exam_date.asc()
+            )
+
+            .first()
+        )
+
+    # =========================================================
+    # ACTIVE ROLE
+    # =========================================================
+
+    @staticmethod
+    def get_active_role(
+        db: Session,
+    ) -> Optional[ExamRole]:
+
+        exam = (
+            RecommendationEngineV2
+            .get_active_exam(db)
+        )
+
+        if not exam:
+            return None
+
+        return (
+
+            db.query(
+                ExamRole
+            )
+
+            .filter(
+                ExamRole.exam_id == exam.id
+            )
+
+            .first()
+        )
+
+    # =========================================================
+    # EXAM TOPIC STRATEGY
+    # =========================================================
+
+    @staticmethod
+    def get_exam_topic_strategy(
+        db: Session,
+        role_id: int,
+        topic_id: int,
+    ) -> Optional[ExamTopic]:
+
+        return (
+
+            db.query(
+                ExamTopic
+            )
+
+            .filter(
+                ExamTopic.role_id == role_id,
+                ExamTopic.topic_id == topic_id,
+            )
+
+            .first()
+        )
+
+    # =========================================================
+    # EXAM SUBJECT STRATEGY
+    # =========================================================
+
+    @staticmethod
+    def get_exam_subject_strategy(
+        db: Session,
+        role_id: int,
+        subject_id: int,
+    ) -> Optional[ExamSubject]:
+
+        return (
+
+            db.query(
+                ExamSubject
+            )
+
+            .filter(
+                ExamSubject.role_id == role_id,
+                ExamSubject.subject_id == subject_id,
+            )
+
+            .first()
+        )
+
+    # =========================================================
+    # GROUP MULTIPLIER
+    # =========================================================
+
+    @staticmethod
+    def get_group_multiplier(
+        exam_subject: Optional[ExamSubject],
+    ) -> float:
+
+        if not exam_subject:
+            return 1.0
+
+        group = exam_subject.group
+
+        if not group:
+            return 1.0
+
+        return (
+            group.priority_multiplier
+            or 1.0
+        )
+
+    # =========================================================
+    # TEMPORAL PRESSURE
+    # =========================================================
+
+    @staticmethod
+    def calculate_temporal_pressure(
+        exam_date,
+    ) -> float:
+
+        if not exam_date:
+            return 1.0
+
+        remaining_days = (
+            exam_date
+            -
+            RecommendationEngineV2
+            .utc_today()
+        ).days
+
+        if remaining_days <= 15:
+            return 3.0
+
+        if remaining_days <= 30:
+            return 2.4
+
+        if remaining_days <= 60:
+            return 1.8
+
+        if remaining_days <= 120:
+            return 1.4
+
+        return 1.0
+
+    # =========================================================
+    # RETENTION SCORE
+    # =========================================================
+
+    
+    # =========================================================
+    # WEAKNESS SCORE
+    # =========================================================
+    @staticmethod
+    def build_review_task(
+        review,
+        topic,
+        progress,
+    ):
+
+        urgency = "medium"
+
+        if progress.retention_score <= 50:
+            urgency = "high"
+
+        elif progress.retention_score <= 70:
+            urgency = "medium"
+
+        else:
+            urgency = "low"
+
+        questions = 10
+
+        if review.review_type.value == "medium":
+            questions = 15
+
+        elif review.review_type.value == "long":
+            questions = 20
 
         return {
-            "total_topics": total_topics,
-            "completed_topics": completed_topics,
-            "remaining_topics": remaining_topics
+
+            "task_type": "review",
+
+            "priority": urgency,
+
+            "priority_score": (
+                100 - progress.retention_score
+            ),
+
+            "subject_name": (
+                topic.subject.name
+            ),
+
+            "topic_name": (
+                topic.name
+            ),
+
+            "topic_id": (
+                topic.id
+            ),
+
+            "questions": questions,
+
+            "recommended_mode": (
+                "error_revision"
+            ),
+
+            "estimated_effort": 20,
+
+            "cognitive_load": "low",
+
+            "reason": (
+                "Revisão programada "
+                "para manutenção de retenção"
+            ),
         }
+    
+    @staticmethod
 
-   
+
+
+    # =========================================================
+    # TASK TYPE
+    # =========================================================
 
     @staticmethod
-    def calculate_priority(
-        progress,
-        temporal_pressure=1
-    ):
-        accuracy_rate = 0
+    def determine_task_type(
+        progress: TopicProgress,
+    ) -> str:
+
+        total_questions = (
+            progress.total_questions
+            or 0
+        )
+
+        mastery = (
+            progress.mastery_score
+            or 0
+        )
+
+        retention = (
+            progress.retention_score
+            or 0
+        )
+
+        now = (
+            RecommendationEngineV2
+            .utc_now()
+        )
+
+        if total_questions == 0:
+            return "study"
 
         if (
-            progress.total_questions and
-            progress.total_questions > 0
-        ):
-
-            accuracy_rate = (
-
-                progress.total_correct /
-                progress.total_questions
-
-            )
-
-        weakness_score = (
-            1 - accuracy_rate
-        )
-
-        retention_risk = 0
-
-        if progress.next_review_at:
-
-            now = datetime.now(
-                timezone.utc
-            )
-
-            if progress.next_review_at < now:
-
-                days_overdue = (
-
-                    now -
-                    progress.next_review_at
-
-                ).days
-
-                retention_risk = min(
-                    days_overdue * 0.1,
-                    1
-                )
-
-        backlog_score = min(
-
-            (
-                progress.backlog_score or 0
-            ) / 100,
-
-            1
-
-        )
-
-        recency_penalty = 0
-
-        if progress.last_studied_at:
-
-            days = (
-
-                datetime.now(
-                    timezone.utc
-                )
-
-                - progress.last_studied_at
-
-            ).days
-
-            if days <= 1:
-                recency_penalty = -0.5
-
-        topic_weight = 1
-        subject_weight = 1
-        frequency_weight = 1
-        roi_score = 1
-        difficulty_score = 1
-
-        if progress.topic:
-
-            topic_weight = (
-                progress.topic.weight or 1
-            )
-
-            frequency_weight = (
-                progress.topic.frequency_weight or 1
-            )
-
-            roi_score = (
-                progress.topic.roi_score or 1
-            )
-
-            difficulty_score = max(
-
-                (
-                    progress.topic.difficulty_score
-                    or 1
-                ),
-
-                0.1
-
-            )
-
-            if progress.topic.subject:
-
-                subject_weight = (
-                    progress.topic.subject.weight or 1
-                )
-
-        strategic_priority = (
-
-            subject_weight * 0.35 +
-
-            topic_weight * 0.25 +
-
-            frequency_weight * 0.20 +
-
-            roi_score * 0.15 +
-
-            (1 / difficulty_score) * 0.05
-
-        )
-
-        base_score = (
-
-            strategic_priority * 0.30 +
-
-            weakness_score * 0.15 +
-
-            retention_risk * 0.30 +
-
-            backlog_score * 0.25
-
-        )
-
-        final_score = (
-            base_score *
-            temporal_pressure
-        )
-
-        final_score += (
-            recency_penalty * 0.05
-        )
-        
-        # =========================
-        # MASTERED DECAY
-        # =========================
-
-        if (
-            (progress.mastery_score or 0) >= 75
+            progress.next_review_at
             and
-            (progress.total_questions or 0) >= 20
+            progress.next_review_at
+            <= now
         ):
-            final_score *= 0.90
 
-        return round(
-            final_score,
-            2
-        )
+            return "review"
+
+        if retention < 60:
+            return "review"
+
+        if mastery < 75:
+            return "practice"
+
+        return "practice"
+
+    # =========================================================
+    # DIVERSIFICATION
+    # =========================================================
 
     @staticmethod
-    def generate_reason(progress):
+    def get_planning_strategy(
+        role
+    ):
+
+        return (
+            PlanningStrategy
+            .calculate_exam_pressure(
+                role.exam.exam_date
+                if role.exam
+                else None
+            )
+        )
+
+    
+
+    @staticmethod
+    def apply_diversification(
+        items: List[Dict],
+        max_per_subject: int = 2,
+    ) -> List[Dict]:
+
+        buckets = defaultdict(list)
+
+        # ==========================================
+        # GROUP BY SUBJECT
+        # ==========================================
+
+        for item in items:
+
+            subject = item.get(
+                "subject_name",
+                "Geral"
+            )
+
+            if len(
+                buckets[subject]
+            ) >= max_per_subject:
+
+                continue
+
+            buckets[subject].append(item)
+
+        # ==========================================
+        # ROUND ROBIN
+        # ==========================================
+
+        diversified = []
+
+        while buckets:
+
+            empty_subjects = []
+
+            for subject, subject_items in buckets.items():
+
+                if not subject_items:
+
+                    empty_subjects.append(
+                        subject
+                    )
+
+                    continue
+
+                diversified.append(
+                    subject_items.pop(0)
+                )
+
+            for subject in empty_subjects:
+
+                buckets.pop(
+                    subject,
+                    None
+                )
+
+        return diversified
+
+    # =========================================================
+    # REASONS
+    # =========================================================
+
+    @staticmethod
+    def generate_reason(
+        progress: TopicProgress,
+    ) -> List[str]:
 
         reasons = []
 
         if (
-            progress.total_questions or 0
-        ) == 0:
+            (progress.total_questions or 0)
+            == 0
+        ):
 
-            return [
-                "Tópico não estudado"
-            ]
+            reasons.append(
+                "Questões exploratórias"
+            )
 
         if (
-            progress.next_review_at and
-            progress.next_review_at <
-            datetime.now(timezone.utc)
+            progress.next_review_at
+            and
+            progress.next_review_at
+            <
+            RecommendationEngineV2
+            .utc_now()
         ):
 
             reasons.append(
@@ -241,8 +475,17 @@ class RecommendationEngine:
             )
 
         if (
+            (progress.retention_score or 0)
+            < 40
+        ):
+
+            reasons.append(
+                "Risco de esquecimento"
+            )
+
+        if (
             (progress.backlog_score or 0)
-            > 10
+            > 15
         ):
 
             reasons.append(
@@ -252,1077 +495,817 @@ class RecommendationEngine:
         if not reasons:
 
             reasons.append(
-                "Manutenção de progresso"
+                "Manutenção estratégica"
             )
-
-        if (
-            progress.retention_score or 0
-        ) < 40:
-
-            reasons.append(
-                "Risco de esquecimento"
-            )
-
-        if (
-            progress.total_questions or 0
-        ) == 0:
-
-            reasons.append(
-                "Tópico não estudado"
-            )
-
 
         return reasons
 
+    # =========================================================
+    # NORMALIZE REASON
+    # =========================================================
+
     @staticmethod
-    def calculate_temporal_pressure(
-        exam_date
+    def normalize_reason(
+        reason,
     ):
 
-        if not exam_date:
-            return 1
+        if isinstance(
+            reason,
+            list,
+        ):
 
-        remaining_days = (
-            exam_date - date.today()
-        ).days
-
-        if remaining_days <= 15:
-            return 3.0
-
-        if remaining_days <= 30:
-            return 2.3
-
-        if remaining_days <= 60:
-            return 1.8
-
-        if remaining_days <= 120:
-            return 1.4
-
-        return 1
-
-    @staticmethod
-    def calculate_pacing_metrics(
-        progresses,
-        exam_date
-    ):
-
-        total_topics = len(progresses)
-
-        completed_topics = len([
-
-            p for p in progresses
-
-            if (
-                (p.mastery_score or 0) >= 75
-                and
-                (p.total_questions or 0) >= 20
+            return (
+                " • ".join(reason)
             )
-
-        ])
-
-        remaining_topics = (
-            total_topics - completed_topics
-        )
-
-        if not exam_date:
-
-            return {
-
-                "total_topics":
-                    total_topics,
-
-                "completed_topics":
-                    completed_topics,
-
-                "remaining_topics":
-                    remaining_topics,
-
-                "remaining_days":
-                    None,
-
-                "required_daily_topics":
-                    None,
-
-                "required_weekly_topics":
-                    None,
-
-                "completion_percentage":
-                    round(
-                        (
-                            completed_topics /
-                            total_topics
-                        ) * 100,
-                        1
-                    ) if total_topics else 0
-            }
-
-        remaining_days = max(
-            (
-                exam_date - date.today()
-            ).days,
-            1
-        )
-
-        required_daily_topics = round(
-
-            (
-                remaining_topics * 2.5
-            ) / remaining_days,
-
-            2
-        )
-
-        required_weekly_topics = round(
-            required_daily_topics * 7,
-            1
-        )
-
-        completion_percentage = round(
-            (
-                completed_topics /
-                total_topics
-            ) * 100,
-            1
-        ) if total_topics else 0
-
-        return {
-
-            "total_topics":
-                total_topics,
-
-            "completed_topics":
-                completed_topics,
-
-            "remaining_topics":
-                remaining_topics,
-
-            "remaining_days":
-                remaining_days,
-
-            "required_daily_topics":
-                required_daily_topics,
-
-            "required_weekly_topics":
-                required_weekly_topics,
-
-            "completion_percentage":
-                completion_percentage
-
-        }
-
-    @staticmethod
-    def calculate_velocity_metrics(
-        progresses,
-        exam_date
-    ):
-
-        total_topics = len(progresses)
-
-        completed_topics = len([
-
-            p for p in progresses
-
-            if (
-                (p.mastery_score or 0) >= 75
-                and
-                (p.total_questions or 0) >= 20
-            )
-
-        ])
-
-        total_questions = sum([
-
-            (p.total_questions or 0)
-
-            for p in progresses
-
-        ])
-
-        # =========================
-        # CURRENT VELOCITY
-        # =========================
-
-        recent_mastered = len([
-
-            p for p in progresses
-
-            if (
-
-                (p.mastery_score or 0) >= 60
-
-                and
-
-                p.last_studied_at
-
-                and
-
-                (
-                    datetime.now(timezone.utc)
-                    - p.last_studied_at
-                ).days <= 14
-
-            )
-
-        ])
-
-        current_daily_velocity = round(
-            recent_mastered / 14,
-            2
-        )
-
-        remaining_topics = (
-            total_topics - completed_topics
-        )
-
-        # =========================
-        # PROJECTION
-        # =========================
-
-        if current_daily_velocity <= 0:
-
-            projected_completion_days = None
-
-        else:
-
-            projected_completion_days = round(
-                remaining_topics /
-                current_daily_velocity
-            )
-
-        # =========================
-        # TRACK STATUS
-        # =========================
-
-        is_on_track = True
-
-        delay_risk = "LOW"
-
-        if exam_date:
-
-            remaining_days = max(
-                (
-                    exam_date - date.today()
-                ).days,
-                1
-            )
-
-            if (
-                projected_completion_days
-                and
-                projected_completion_days > remaining_days
-            ):
-
-                is_on_track = False
-
-                delay_ratio = (
-                    projected_completion_days /
-                    remaining_days
-                )
-
-                if delay_ratio >= 2:
-                    delay_risk = "HIGH"
-
-                elif delay_ratio >= 1.3:
-                    delay_risk = "MEDIUM"
-
-                else:
-                    delay_risk = "LOW"
-
-        return {
-
-            "current_daily_velocity":
-                current_daily_velocity,
-
-            "projected_completion_days":
-                projected_completion_days,
-
-            "is_on_track":
-                is_on_track,
-
-            "delay_risk":
-                delay_risk
-
-        }
-    
-    @staticmethod
-    def normalize_reason(reason):
-
-        if isinstance(reason, list):
-
-            return " • ".join(reason)
 
         return reason or ""
 
+    # =========================================================
+    # TASK RECONCILIATION
+    # =========================================================
+    # =========================================================
+    # BUILD TASK PAYLOAD
+    # =========================================================
+
     @staticmethod
-    def determine_task_type(item):
+    def build_candidate_task(
+        progress: TopicProgress,
+        priority_score: float,
+        topic: Topic,
+        exam_topic: Optional[ExamTopic],
+        strategy
+    ) -> Dict:
+
+        task_type = (
+            RecommendationEngineV2
+            .determine_task_type(progress)
+        )
 
         mastery = (
-            item.get("mastery_score", 0)
+            progress.mastery_score
+            or 0
         )
 
         retention = (
-            item.get("retention_score", 0)
+            progress.retention_score
+            or 0
         )
 
-        total_questions = (
-            item.get("total_questions", 0)
-        )
+        if task_type == "study":
 
-        next_review_at = item.get(
-            "next_review_at"
-        )
-
-        now = datetime.now(timezone.utc)
-
-        # =========================
-        # NEVER STUDIED
-        # =========================
-
-        if total_questions == 0:
-            return "study"
-
-        # =========================
-        # REVIEW DUE
-        # =========================
-
-        if (
-            next_review_at
-            and
-            next_review_at <= now
-        ):
-            return "review"
-
-        # =========================
-        # LOW RETENTION
-        # =========================
-
-        if retention < 60:
-            return "review"
-
-        # =========================
-        # LOW MASTERY
-        # =========================
-
-        if mastery < 75:
-            return "practice"
-
-        # =========================
-        # MASTERED
-        # =========================
-
-        return "practice"
-
-    @staticmethod
-    def generate_daily_workload(
-
-        reviews,
-        focus,
-        learning,
-        new_topics,
-        exam_metrics,
-        velocity_metrics,
-        coverage_metrics
-
-    ):
-
-        required_daily_topics = max(
-            1,
-            int(
-                exam_metrics.get(
-                    "required_daily_topics",
-                    1
-                )
+            recommended_mode = (
+                "guided_questions"
             )
-        )
 
-        coverage_rate = (
-            coverage_metrics.get(
-                "coverage_rate",
-                0
+        elif task_type == "review":
+
+            recommended_mode = (
+                "error_revision"
             )
-        )
-
-        early_stage = (
-            coverage_rate < 20
-        )
-
-        delay_risk = (
-            velocity_metrics.get(
-                "delay_risk",
-                "LOW"
-            )
-        )
-        
-        # =========================
-        # PRESSURE
-        # =========================
-
-        if required_daily_topics >= 6:
-            mission_type = "critical"
-
-        elif required_daily_topics >= 3:
-            mission_type = "high"
-
-        else:
-            mission_type = "normal"
-
-        # =========================
-        # DYNAMIC COUNTS
-        # =========================
-        overdue_reviews = len(reviews)
-
-        review_count = min(
-
-            max(
-                0,
-                overdue_reviews
-            ),
-
-            10
-
-        )
-
-        study_count = min(
-
-            max(
-                4,
-                int(required_daily_topics * 1.8)
-            ),
-
-            15
-        )
-
-        practice_count = min(
-
-            max(
-                3,
-                required_daily_topics
-            ),
-
-            8
-        )
-
-        if coverage_rate < 30:
-
-            new_topic_count = 3
-
-        elif coverage_rate < 50:
-
-            new_topic_count = 2
 
         else:
 
-            new_topic_count = 1
-
-        tasks = []
-
-        max_questions_budget = (
-            80 if early_stage else 120
-        )
-
-        if delay_risk == "HIGH":
-
-            study_count += 2
-
-            practice_count += 1
-
-            max_questions_budget += 15
-
-            mission_type = "critical"
-
-        current_questions = 0
-
-        # =========================
-        # REVIEWS
-        # =========================
-        used_topics = set()
-        for item in reviews[:review_count]:
-
-            topic_key = item["topic_id"]
-
-            if topic_key in used_topics:
-                continue
-        
-            if current_questions + 10 > max_questions_budget:
-                break
-           
-            tasks.append({
-
-                "type": "review",
-
-                "priority": "high",
-
-                "strategic_priority":
-                    item.get(
-                        "strategic_priority",
-                        0
-                    ),
-
-                "subject":
-                    item["subject_name"],
-
-                "topic":
-                    item["topic_name"],
-
-                "questions": 10,
-
-                "reason":
-                    RecommendationEngine.normalize_reason(
-                        item["reason"]
-                    )
-
-            })
-            used_topics.add(topic_key)
-            current_questions += 10
-
-        # =========================
-        # STUDY
-        # =========================
-
-        for item in focus[:study_count]:
-
-            topic_key = item["topic_id"]
-
-            if topic_key in used_topics:
-                continue
-
-            if current_questions + 20 > max_questions_budget:
-                break
-
-            tasks.append({
-
-                "type":
-                    RecommendationEngine
-                    .determine_task_type(
-                        item
-                    ),
-
-                "priority": "high",
-
-                "strategic_priority":
-                    item.get(
-                        "strategic_priority",
-                        0
-                    ),
-
-                "subject":
-                    item["subject_name"],
-
-                "topic":
-                    item["topic_name"],
-
-                "questions": 20,
-
-                "reason":
-                    RecommendationEngine.normalize_reason(
-                        item["reason"]
-                    )
-
-            })
-            used_topics.add(topic_key)
-            current_questions += 20
-
-        # =========================
-        # PRACTICE
-        # =========================
-
-        for item in learning[:practice_count]:
-
-            topic_key = item["topic_id"]
-
-            if topic_key in used_topics:
-                continue
-
-            if current_questions + 15 > max_questions_budget:
-                break
-
-            tasks.append({
-
-                "type":
-                    RecommendationEngine
-                    .determine_task_type(
-                        item
-                    ),
-
-                "priority": "medium",
-
-                "strategic_priority":
-
-                    item.get(
-                        "strategic_priority",
-                        0
-                    ),
-
-                "subject":
-                    item["subject_name"],
-
-                "topic":
-                    item["topic_name"],
-
-                "questions": 15,
-
-                "reason":
-                    RecommendationEngine.normalize_reason(
-                        "Fixação e evolução"
-                    )
-
-            })
-            used_topics.add(topic_key)
-            current_questions += 15
-
-        # =========================
-        # NEW TOPICS
-        # =========================
-
-        for item in new_topics[:new_topic_count]:
-            topic_key = item["topic_id"]
-
-            if topic_key in used_topics:
-                continue
-
-            if current_questions + 10 > max_questions_budget:
-                break
-
-            tasks.append({
-
-                "type": "new_topic",
-
-                "priority": "medium",
-
-                "strategic_priority":
-
-                    item.get(
-                        "strategic_priority",
-                        0
-                    ),
-
-                "protected": True,
-
-                "subject":
-                    item["subject_name"],
-
-                "topic":
-                    item["topic_name"],
-
-                "questions": 10,
-
-                "reason":
-                    RecommendationEngine.normalize_reason(
-                        "Expandir cobertura do edital"
-                    )
-
-            })
-            used_topics.add(topic_key)
-            current_questions += 10
-
-        required_questions = sum(
-            task["questions"]
-            for task in tasks
-        )
-
-        estimated_hours = round(
-            required_questions / 15,
-            1
-        )
-        max_human_hours = 8
-
-        preliminary_survival_mode = (
-            estimated_hours > max_human_hours
-        )
-        if preliminary_survival_mode:
-
-            review_count = min(
-                review_count,
-                5
+            recommended_mode = (
+                "intensive_questions"
             )
 
-            study_count = min(
-                study_count,
-                6
+        cognitive_load = "medium"
+
+        if mastery < 40:
+            cognitive_load = "high"
+
+        elif mastery > 75:
+            cognitive_load = "low"
+
+        estimated_effort = 30
+
+        if task_type == "review":
+            estimated_effort = 20
+
+        elif task_type == "practice":
+            estimated_effort = 40
+
+        questions = strategy[
+            "questions_per_task"
+        ]
+
+        if task_type == "practice":
+
+            questions = int(
+                questions * 1.2
             )
 
-            practice_count = min(
-                practice_count,
-                4
+        elif task_type == "review":
+
+            questions = int(
+                questions * 0.8
             )
 
-            if coverage_rate < 25:
+        elif task_type == "study":
 
-                new_topic_count = 2
-
-            else:
-
-                new_topic_count = 1
-        if preliminary_survival_mode:
-
-            protected_tasks = [
-
-                t for t in tasks
-
-                if t.get("protected")
-
-            ]
-
-            normal_tasks = [
-
-                t for t in tasks
-
-                if not t.get("protected")
-
-            ]
-
-            normal_tasks = sorted(
-
-                normal_tasks,
-
-               key=lambda t: (
-
-                    t.get(
-                        "strategic_priority",
-                        0
-                    )
-
-                    +
-
-                    (
-                        2
-                        if t["type"] == "review"
-                        else 0
-                    )
-
-                    +
-
-                    (
-                        1
-                        if t["type"] == "practice"
-                        else 0
-                    )
-
-                ),
-
-                reverse=True
-
+            questions = int(
+                questions * 1.0
             )
 
-            remaining_slots = max(
-                0,
-                12 - len(protected_tasks)
-            )
-
-            tasks = (
-                protected_tasks +
-                normal_tasks[:remaining_slots]
-            )
-
-            required_questions = sum(
-                task["questions"]
-                for task in tasks
-            )
-
-            estimated_hours = round(
-                required_questions / 15,
-                1
-            )
-
-        subject_counter = {}
-
-        filtered_tasks = []
-
-        for task in tasks:
-
-            subject = task["subject"]
-
-            current_count = (
-                subject_counter.get(subject, 0)
-            )
-
-
-            if (
-
-                current_count >= 3
-
-                and
-
-                task["type"] == "new_topic"
-
-            ):
-                continue
-
-            filtered_tasks.append(task)
-
-            subject_counter[subject] = (
-                current_count + 1
-            )
-
-        tasks = filtered_tasks
-
-        required_questions = sum(
-            task["questions"]
-            for task in tasks
-        )
-
-        estimated_hours = round(
-            required_questions / 15,
-            1
-        )
-
-        survival_mode = (
-            estimated_hours > max_human_hours
-        )
-
-        planned_topics = len(tasks)
-        
         return {
 
-            "mission_type":
-                mission_type,
+            "topic_id":
+                topic.id,
 
-            "pressure_level":
-                delay_risk.lower(),
+            "subject_id":
+                topic.subject_id,
 
-            "required_topics":
-               planned_topics,
+            "subject_name":
+                (
+                    topic.subject.name
+                    if topic.subject
+                    else "Geral"
+                ),
 
-            "required_questions":
-                required_questions,
+            "topic_name":
+                topic.name,
 
-            "estimated_hours":
-                estimated_hours,
+            "priority_score":
+                round(priority_score, 4),
 
-            "tasks":
-                tasks,
+            "task_type":
+                task_type,
 
-            "survival_mode":
-                survival_mode,
+            "recommended_mode":
+                recommended_mode,
 
+            "mastery_score":
+                mastery,
+
+            "retention_score":
+                retention,
+
+            "backlog_score":
+                (
+                    progress.backlog_score
+                    or 0
+                ),
+
+            "questions":
+                questions,
+
+            "estimated_effort":
+                estimated_effort,
+
+            "cognitive_load":
+                cognitive_load,
+
+            "strategic_reasons":
+                (
+                    RecommendationEngineV2
+                    .generate_reason(progress)
+                ),
         }
 
+    # =========================================================
+    # BALANCED SELECTION
+    # =========================================================
+
     @staticmethod
-    def reconcile_daily_tasks(
+    def balance_candidate_tasks(
+        tasks: List[Dict],
+        strategy: Dict,
+        limit: int = 12,
+        db: Session = None,
+    ) -> Dict:
 
-        db,
-        tasks,
-        study_sessions
+        if not tasks:
+            return {
+                "tasks": [],
+                "composition": {}
+            }
 
-    ):
+        # =====================================================
+        # 1. CONTEXTO (COVERAGE)
+        # =====================================================
 
-        completed_count = 0
+        coverage_pct = 0
 
-        skipped_count = 0
+        if db:
 
-        topics_map = {
+            active_exam = (
+                RecommendationEngineV2
+                .get_active_exam(db)
+            )
 
-            topic.name: topic
+            if active_exam:
 
-            for topic in db.query(Topic).all()
+                from app.modules.exams.services.coverage_service import (
+                    CoverageService
+                )
 
+                coverage_data = (
+                    CoverageService
+                    .calculate_exam_coverage(
+                        db,
+                        active_exam.id
+                    )
+                )
+
+                coverage_pct = (
+                    coverage_data.get(
+                        "total_coverage_pct",
+                        0
+                    )
+                )
+
+        # =====================================================
+        # 2. DEFINIÇÃO DE METAS FIXAS
+        # =====================================================
+
+        if coverage_pct < 30:
+
+            target_exp = 4
+            target_rev = 2
+            target_prac = 0
+            max_per_subject = 1
+
+        elif coverage_pct < 70:
+
+            target_exp = 3
+            target_rev = 2
+            target_prac = 1
+            max_per_subject = 2
+
+        else:
+
+            target_exp = 2
+            target_rev = 3
+            target_prac = 1
+            max_per_subject = 3
+
+        # =====================================================
+        # 3. ORGANIZA E SORTEIA GRUPOS
+        # =====================================================
+
+        groups = {
+            "REVIEW": [],
+            "CARRYOVER": [],
+            "EXPANSION": [],
+            "PRACTICE": [],
         }
 
         for task in tasks:
 
-            topic = topics_map.get(
-                task.topic_name
+            group = task.get(
+                "pedagogical_group",
+                "EXPANSION"
             )
+
+            if group in groups:
+
+                groups[group].append(task)
+
+        for g in groups:
+
+            groups[g].sort(
+                key=lambda x:
+                    x.get(
+                        "priority_score",
+                        0
+                    ),
+                reverse=True
+            )
+
+        # =====================================================
+        # 4. AJUSTE DE VAGAS (CARRYOVER & METAS)
+        # =====================================================
+
+        has_carry = len(groups["CARRYOVER"]) > 0
+
+        # Se houver carryover, removemos uma vaga da Expansão ou Prática para manter missão de 6
+        if has_carry:
+
+            if target_exp > 0:
+                target_exp -= 1
+
+            elif target_prac > 0:
+                target_prac -= 1
+
+        # =====================================================
+        # 5. SELEÇÃO
+        # =====================================================
+
+        selected = []
+        subject_counter = {}
+
+        composition = {
+            "reviews": 0,
+            "carryover": 0,
+            "new_topics": 0,
+            "practice": 0,
+        }
+
+        def can_add(task):
+
+            subject = task.get(
+                "subject_name",
+                "Geral"
+            )
+
+            current = subject_counter.get(
+                subject,
+                0
+            )
+
+            return current < max_per_subject
+
+        def register(task, comp_key):
+
+            subject = task.get(
+                "subject_name",
+                "Geral"
+            )
+
+            subject_counter[subject] = (
+                subject_counter.get(
+                    subject,
+                    0
+                ) + 1
+            )
+
+            selected.append(task)
+
+            composition[comp_key] += 1
+
+        # 5.1 SELEÇÃO CARRYOVER (Máximo 1)
+        if has_carry:
+
+            for t in groups["CARRYOVER"]:
+
+                if can_add(t):
+
+                    register(t, "carryover")
+                    break
+
+        # 5.2 SELEÇÃO REVIEWS (Respeita Meta Fixa)
+        rev_count = 0
+
+        for t in groups["REVIEW"]:
+
+            if rev_count < target_rev and can_add(t):
+
+                register(t, "reviews")
+                rev_count += 1
+
+        # 5.3 SELEÇÃO EXPANSION
+        exp_count = 0
+
+        for t in groups["EXPANSION"]:
+
+            if exp_count < target_exp and can_add(t):
+
+                register(t, "new_topics")
+                exp_count += 1
+
+        # 5.4 SELEÇÃO PRACTICE
+        prac_count = 0
+
+        for t in groups["PRACTICE"]:
+
+            if prac_count < target_prac and can_add(t):
+
+                register(t, "practice")
+                prac_count += 1
+
+        # =====================================================
+        # 6. REDISTRIBUIÇÃO DE VAGAS SOBRANTES
+        # =====================================================
+
+        # total_to_fill = 6 tarefas (metas fixas somam 6)
+        total_mission_target = 6
+
+        while len(selected) < total_mission_target:
+
+            added_in_round = False
+
+            # Faltou Revisão -> Slot vai para Expansão
+            if rev_count < target_rev:
+
+                for t in groups["EXPANSION"]:
+
+                    if t not in selected and can_add(t):
+
+                        register(t, "new_topics")
+                        rev_count += 1
+                        added_in_round = True
+                        break
+
+            if added_in_round: continue
+
+            # Faltou Expansão -> Slot vai para Prática
+            if exp_count < target_exp:
+
+                for t in groups["PRACTICE"]:
+
+                    if t not in selected and can_add(t):
+
+                        register(t, "practice")
+                        exp_count += 1
+                        added_in_round = True
+                        break
+            
+            if added_in_round: continue
+
+            # Faltou Prática -> Slot vai para Expansão
+            if prac_count < target_prac:
+
+                for t in groups["EXPANSION"]:
+
+                    if t not in selected and can_add(t):
+
+                        register(t, "new_topics")
+                        prac_count += 1
+                        added_in_round = True
+                        break
+
+            # Se não conseguiu adicionar nada nesta rodada, interrompe
+            if not added_in_round:
+                break
+
+        print(
+            "PEDAGOGICAL MISSION COMPOSITION:",
+            composition
+        )
+
+        print(
+            "SUBJECT DISTRIBUTION:",
+            subject_counter
+        )
+
+        return {
+            "tasks": selected,
+            "composition": composition,
+        }
+
+    # =========================================================
+    # GENERATE CANDIDATE TASKS
+    # =========================================================
+    @staticmethod
+    def generate_candidate_tasks(
+        db: Session,
+        role_id: int,
+        limit: int = 20,
+    ) -> List[Dict]:
+
+        role = (
+
+            db.query(
+                ExamRole
+            )
+
+            .filter(
+                ExamRole.id == role_id
+            )
+
+            .first()
+        )
+
+        if not role:
+            return []
+        
+        strategy = (
+            PlanningStrategy
+            .calculate_exam_pressure(
+                role.exam.exam_date
+                if role.exam
+                else None
+            )
+        )
+
+        limit = max(
+
+            6,
+
+            (
+                strategy[
+                    "subjects_per_day"
+                ]
+
+                *
+
+                3
+            )
+        )
+
+        temporal_pressure = (
+            RecommendationEngineV2
+            .calculate_temporal_pressure(
+                role.exam.exam_date
+                if role.exam
+                else None
+            )
+        )
+
+        exam_topics = (
+
+            db.query(
+                ExamTopic
+            )
+
+            .filter(
+                ExamTopic.role_id == role_id
+            )
+
+            .all()
+        )
+
+        ranked_tasks = []
+
+        today_completed_topics = (
+
+            db.query(
+                DailyTask.topic_id
+            )
+
+            .filter(
+                DailyTask.completed == True
+            )
+
+            .filter(
+                DailyTask.task_date
+                ==
+                RecommendationEngineV2.utc_today()
+            )
+
+            .all()
+        )
+
+        today_completed_topics = {
+
+            t[0]
+            for t in today_completed_topics
+        }
+
+        for exam_topic in exam_topics:
+
+            topic = exam_topic.topic
 
             if not topic:
                 continue
 
-            progress = topic.progress
-            
-            if task.auto_completed:
+            if topic.id in today_completed_topics:
                 continue
-                
-            completed = False
 
-            # =========================
-            # CHECK REAL EXECUTION
-            # =========================
+            progress = (
 
-            for session in study_sessions:
+                db.query(
+                    TopicProgress
+                )
 
-                if (
+                .filter(
+                    TopicProgress.topic_id
+                    == topic.id
+                )
 
-                    session.topic_id == topic.id
+                .first()
+            )
 
-                    and
+            # =====================================================
+            # BOOTSTRAP MODE
+            # =====================================================
 
-                    session.created_at
+            if not progress:
 
-                    and
+                priority_score = EngineLogic.calculate_initial_priority(
+                    importance_weight=exam_topic.importance_weight,
+                    frequency_weight=exam_topic.frequency_weight,
+                    roi_score=exam_topic.roi_score,
+                    temporal_pressure=temporal_pressure
+                )
 
-                    session.created_at.date()
-                    ==
-                    datetime.now(timezone.utc).date()
+                ranked_tasks.append({
 
-                ):
+                    "topic_id":
+                        topic.id,
 
-                    completed = True
-                    break
+                    "subject_id":
+                        topic.subject_id,
 
-            # =========================
-            # COMPLETED TASK
-            # =========================
+                    "subject_name":
+                        (
+                            topic.subject.name
+                            if topic.subject
+                            else "Geral"
+                        ),
 
-            if completed:
+                    "topic_name":
+                        topic.name,
 
-                task.auto_completed = True
+                    "priority_score":
+                        round(priority_score, 2),
 
-                completed_count += 1
+                    "task_type":
+                        "study",
 
-                if progress:
+                    "pedagogical_group":
+                        "EXPANSION",
 
-                    current_backlog = (
-                        progress.backlog_score or 0
-                    )
+                    "recommended_mode":
+                        (
+                            exam_topic.recommended_mode
+                            or "guided_questions"
+                        ),
 
-                    progress.backlog_score = max(
-                        current_backlog - 15,
-                        0
-                    )
+                    "mastery_score":
+                        0,
 
-            # =========================
-            # SKIPPED TASK
-            # =========================
+                    "retention_score":
+                        70,
+
+                    "backlog_score":
+                        0,
+
+                    "questions":
+                        strategy["questions_per_task"],
+
+                    "estimated_effort":
+                        int(
+                            strategy["daily_target_minutes"]
+                            /
+                            strategy["subjects_per_day"]
+                        ),
+
+                    "cognitive_load":
+                        "medium",
+
+                    "strategic_reasons": [
+                        "Novo tópico",
+                        "Sem progresso registrado",
+                        "Mapeamento inicial via questões",
+                    ],
+                })
+
+                continue
+            # =====================================================
+            # NORMAL PRIORITY
+            # =====================================================
+
+            priority_data = (
+                EngineLogic
+                .calculate_strategic_priority(
+                    domain_score=progress.domain_score or 0,
+                    retention_score=progress.retention_score or 0,
+                    mastery_score=progress.mastery_score or 0,
+                    backlog_score=progress.backlog_score or 0,
+                    status=progress.status or "NEW",
+                    temporal_pressure=temporal_pressure,
+                    last_studied_at=progress.last_studied_at,
+                    topic_weight=1.0
+                )
+            )
+
+            priority_score = priority_data["score"]
+
+            # ==========================================
+            # CLASSIFICAÇÃO PEDAGÓGICA
+            # ==========================================
+
+            if progress.status == "OVERDUE":
+
+                group = "REVIEW"
+
+            elif (progress.total_questions or 0) == 0:
+
+                group = "EXPANSION"
 
             else:
 
-                if not progress:
+                group = "PRACTICE"
 
-                    progress = TopicProgress(
+            # Update DB to keep it in sync (Selection module can still update state)
+            progress.strategic_priority = priority_score
+            db.add(progress)
+            db.flush()
 
-                        user_id=task.user_id,
+            candidate = (
 
-                        topic_id=topic.id,
+                RecommendationEngineV2
+                .build_candidate_task(
+                    progress=progress,
+                    priority_score=priority_score,
+                    topic=topic,
+                    exam_topic=exam_topic,
+                    strategy=strategy,
+                )
+            )
+            candidate["pedagogical_group"] = group
 
-                        backlog_score=15,
-
-                        mastery_score=0,
-
-                        retention_score=0,
-
-                        total_questions=0,
-
-                        total_correct=0
-
-                    )
-
-                    db.add(progress)
-
-                else:
-
-                    current_backlog = (
-                        progress.backlog_score or 0
-                    )
-
-                    progress.backlog_score = min(
-                        current_backlog + 10,
-                        100
-                    )
-
-                skipped_count += 1
-
-                if progress:
-
-                    current_backlog = (
-                        progress.backlog_score or 0
-                    )
-
-                    progress.backlog_score = min(
-                        current_backlog + 10,
-                        100
-                    )
-
-        db.commit()
-
-        # =========================
-        # COMPLETION RATE
-        # =========================
-
-        completion_rate = 0
-
-        if len(tasks) > 0:
-
-            completion_rate = round(
-
-                (
-                    completed_count /
-                    len(tasks)
-                ) * 100,
-
-                1
-
+            ranked_tasks.append(
+                candidate
             )
 
-        return {
+        # =========================================================
+        # SORT GLOBAL
+        # =========================================================
 
-            "completed_tasks":
-                completed_count,
+        ranked_tasks = sorted(
 
-            "skipped_tasks":
-                skipped_count,
+            ranked_tasks,
 
-            "completion_rate":
-                completion_rate
+            key=lambda x: (
+                x["priority_score"]
+            ),
 
-        }
-    
-    @staticmethod
-    def calculate_coverage_metrics(
-        progresses
-    ):
-
-        total_topics = len(progresses)
-
-        studied_topics = len([
-
-            p for p in progresses
-
-            if (
-
-                (
-                    p.total_questions or 0
-                ) >= 10
-
-                and
-
-                (
-                    p.mastery_score or 0
-                ) >= 40
-
-            )
-        ])
-
-        new_topics = (
-            total_topics - studied_topics
+            reverse=True,
         )
 
-        coverage_rate = 0
+        # =========================================================
+        # BALANCED DISTRIBUTION
+        # =========================================================
 
-        if total_topics > 0:
+        balance_result = (
 
-            coverage_rate = round(
-
-                (
-                    studied_topics /
-                    total_topics
-                ) * 100,
-
-                1
-
+            RecommendationEngineV2
+            .balance_candidate_tasks(
+                ranked_tasks,
+                strategy=strategy,
+                limit=limit,
+                db=db,
             )
+        )
+        balanced = balance_result["tasks"]
+
+        print(
+            "RANKED TASKS:",
+            len(ranked_tasks)
+        )
+
+        print("EXAM_TOPICS:", len(exam_topics))
+        print("RANKED_TASKS:", len(ranked_tasks))
+        print("BALANCED_TASKS:", len(balanced))
+        return balanced
+    
+
+    # =========================================================
+    # BUILD AI CONTEXT
+    # =========================================================
+
+    @staticmethod
+    def build_ai_context(
+        db: Session,
+        role_id: int,
+        candidate_tasks: List[Dict],
+    ) -> Dict:
+
+        role = (
+
+            db.query(
+                ExamRole
+            )
+
+            .filter(
+                ExamRole.id == role_id
+            )
+
+            .first()
+        )
 
         return {
 
-            "total_topics":
-                total_topics,
+            "role": (
+                role.name
+                if role
+                else None
+            ),
 
-            "studied_topics":
-                studied_topics,
+            "candidate_tasks":
+                candidate_tasks,
 
-            "new_topics":
-                new_topics,
+            "generated_at":
+                (
+                    RecommendationEngineV2
+                    .utc_now()
+                    .isoformat()
+                ),
 
-            "coverage_rate":
-                coverage_rate
+            "total_candidates":
+                len(candidate_tasks),
 
+            "strategy": {
+
+                "planner_mode":
+                    "HYBRID_AI_PLANNING",
+
+                "objective":
+                    "Maximizar aprovação com equilíbrio entre retenção, prática e ROI estratégico.",
+
+                "rules": [
+
+                    "Evitar hiperfoco",
+
+                    "Garantir diversidade",
+
+                    "Equilibrar revisão e avanço",
+
+                    "Priorizar tópicos críticos",
+
+                    "Controlar carga cognitiva",
+                ],
+            },
         }

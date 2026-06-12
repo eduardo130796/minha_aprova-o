@@ -3,7 +3,12 @@ from datetime import (
     timedelta,
     timezone
 )
-
+from app.modules.progress_engine.models.progress import (
+    Review,
+    TopicProgress,
+    ReviewType,
+    ReviewStatus,
+)
 from sqlalchemy.orm import (
     Session,
     joinedload
@@ -96,7 +101,7 @@ class ReviewService:
         overdue = (
             base_query
             .filter(
-                Review.status == "pending",
+                Review.status == ReviewStatus.PENDING,
                 Review.scheduled_for < now
             )
             .order_by(
@@ -108,7 +113,7 @@ class ReviewService:
         today = (
             base_query
             .filter(
-                Review.status == "pending",
+                Review.status == ReviewStatus.PENDING,
                 Review.scheduled_for >= now,
                 Review.scheduled_for <= today_limit
             )
@@ -121,7 +126,7 @@ class ReviewService:
         upcoming = (
             base_query
             .filter(
-                Review.status == "pending",
+                Review.status == ReviewStatus.PENDING,
                 Review.scheduled_for > today_limit
             )
             .order_by(

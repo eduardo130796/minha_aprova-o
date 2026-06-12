@@ -1,32 +1,16 @@
 from sqlalchemy.orm import Session
 from sqlalchemy.orm import selectinload
 
-from app.modules.curriculum.models.curriculum import (
-    Subject,
-    Topic
-)
+from app.modules.curriculum.models.curriculum import Subject, Topic
 from app.modules.progress_engine.models.progress import (
     Review,
     TopicProgress,
     ReviewType,
     ReviewStatus
 )
-from app.common.enums.topic_status import (
-    TopicStatus
-)
-
-from app.modules.progress_engine.models.progress import (
-    TopicProgress,
-    Review
-)
-
-from app.modules.progress_engine.services.engine_logic import (
-    EngineLogic
-)
-
-from app.modules.progress_engine.services.risk_engine import (
-    RiskEngine
-)
+from app.common.enums.topic_status import TopicStatus
+from app.modules.progress_engine.services.engine_logic import EngineLogic
+from app.modules.progress_engine.services.risk_engine import RiskEngine
 
 
 class CurriculumService:
@@ -158,15 +142,11 @@ class CurriculumService:
 
                         studied_count += 1
 
-                    mastery = (
-                        progress.mastery_score or 0
-                    )
-
-                    if mastery >= 70:
+                    if progress.status == "MASTERED":
 
                         mastered_count += 1
 
-                    if mastery < 30:
+                    if progress.status == "OVERDUE":
 
                         critical_count += 1
 
@@ -198,11 +178,12 @@ class CurriculumService:
                                     progress.backlog_score
                                     if progress else 0
                                 ),
+                            
+                            status=(progress.status if progress else "NEW"),
 
-                            topic_weight=
-                                (
-                                    topic.weight or 1
-                                )
+                            last_studied_at=(progress.last_studied_at if progress else None),
+
+                            topic_weight=1.0
 
                         )
 
@@ -214,38 +195,14 @@ class CurriculumService:
                     )
 
                     status = (
-
-                        (
-
-                            progress.status.value
-
-                            if hasattr(
-                                progress.status,
-                                "value"
-                            )
-
-                            else str(
-                                progress.status
-                            )
-
-                        )
-
+                        EngineLogic.translate_status(progress.status)
                         if progress and progress.status
-
-                        else TopicStatus.LEARNING.value
-
+                        else "não iniciado"
                     )
 
 
-                    if risk_info:
-
-                        status = (
-                            "crítico"
-                            if risk_info[
-                                "severity"
-                            ] == "high"
-                            else "negligenciado"
-                        )
+                    # Task 2: Standardize completely using EngineLogic mapping.
+                    # No overrides by risk_info to maintain consistency.
 
                     topics_data.append({
 
@@ -253,8 +210,7 @@ class CurriculumService:
 
                         "name": topic.name,
 
-                        "weight":
-                            topic.weight or 1.0,
+                        "weight": 1.0,
 
                         "domain_score":
                             round(
@@ -328,8 +284,7 @@ class CurriculumService:
 
                         "name": topic.name,
 
-                        "weight":
-                            topic.weight or 1.0,
+                        "weight": 1.0,
 
                         "domain_score": 0,
 
@@ -347,8 +302,7 @@ class CurriculumService:
 
                         "last_studied_at": None,
 
-                        "status":
-                            TopicStatus.NEW,
+                        "status": "não iniciado",
 
                         "pending_reviews": 0,
 
@@ -375,8 +329,7 @@ class CurriculumService:
 
                 "name": subject.name,
 
-                "weight":
-                    subject.weight or 1.0,
+                "weight": 1.0,
 
                 "progress":
                     round(progress_pct, 1),

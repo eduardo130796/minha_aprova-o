@@ -11,6 +11,8 @@ from app.modules.study.services.study_service import (
     StudyService
 )
 
+from app.modules.progress_engine.services.engine_logic import EngineLogic
+
 router = APIRouter(
     prefix="/study",
     tags=["Study"]
@@ -46,7 +48,7 @@ async def create_study_session(
             progress.strategic_priority,
 
         "status":
-            progress.status,
+            EngineLogic.translate_status(progress.status),
 
         "total_questions":
             progress.total_questions,
